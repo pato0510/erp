@@ -4,9 +4,11 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { RlsService } from '../../common/rls/rls.service';
 import { StorageService } from '../../common/storage/storage.service';
+import { CHILEAN_NUMBER_HINT, parseChileanNumber } from '../../common/chilean-number';
 
 const MANUAL_PROVIDER_TAG = 'manual_import';
 const MAX_ROWS = 5000;
+const INVALID = Symbol('invalid-number');
 
 export type CartolaFormat = 'bancochile_bci' | 'santander_itau' | 'generic';
 
@@ -254,6 +256,11 @@ export class CartolaImportService {
     }
 
     const balance = this.parseNumber(row.saldo ?? row.balance);
+    if (balance === INVALID) {
+      return {
+        error: { row: rowNum, field: 'saldo', message: this.ambiguous(row.saldo ?? row.balance) },
+      };
+    }
     const reference = this.sanitize(
       ((row.referencia ?? row.reference ?? row.operacion ?? row.numero ?? '') as string).toString(),
     );
@@ -278,7 +285,9 @@ export class CartolaImportService {
     // Format A (Banco de Chile, BCI): Cargo / Abono
     // Format B (Santander, Itaú): Débito / Crédito
     const debit = this.parseNumber(row.cargo ?? row.debito);
+    if (debit === INVALID) return { error: this.ambiguous(row.cargo ?? row.debito) };
     const credit = this.parseNumber(row.abono ?? row.credito);
+    if (credit === INVALID) return { error: this.ambiguous(row.abono ?? row.credito) };
 
     if ((debit && debit > 0) || (credit && credit > 0)) {
       if (debit && debit > 0 && credit && credit > 0) {
@@ -290,6 +299,7 @@ export class CartolaImportService {
 
     // Format C (Generic): monto + tipo, or signed monto
     const monto = this.parseNumber(row.monto ?? row.amount);
+    if (monto === INVALID) return { error: this.ambiguous(row.monto ?? row.amount) };
     if (monto === null || monto === undefined) {
       const required = format === 'santander_itau' ? 'débito/crédito' : 'cargo/abono';
       return { error: `Monto requerido (columnas ${required} o monto)` };
@@ -324,16 +334,16 @@ export class CartolaImportService {
     return out;
   }
 
-  private parseNumber(raw: unknown): number | null {
-    if (raw === null || raw === undefined || raw === '') return null;
-    if (typeof raw === 'number') return isNaN(raw) ? null : raw;
-    const s = raw.toString().trim();
-    if (!s) return null;
-    // Chilean formats: "1.234.567,89" or "1234567.89" or "-1234"
-    const hasComma = s.includes(',');
-    const normalized = hasComma ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '');
-    const n = parseFloat(normalized);
-    return isNaN(n) ? null : n;
+  // FR-H06 — the shared Chilean parser; INVALID becomes a row error, never a truncation.
+  private parseNumber(raw: unknown): number | null | typeof INVALID {
+    const parsed = parseChileanNumber(raw);
+    if (parsed.kind === 'empty') return null;
+    if (parsed.kind === 'invalid') return INVALID;
+    return parsed.value;
+  }
+
+  private ambiguous(raw: unknown): string {
+    return `Monto ambiguo o inválido: "${String(raw ?? '').trim()}". ${CHILEAN_NUMBER_HINT}`;
   }
 
   private parseDate(raw: unknown): Date | null {

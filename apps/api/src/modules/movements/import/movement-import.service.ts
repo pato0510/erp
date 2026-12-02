@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { RlsService } from '../../common/rls/rls.service';
 import { StorageService } from '../../common/storage/storage.service';
+import { CHILEAN_NUMBER_HINT, parseChileanNumber } from '../../common/chilean-number';
 
 interface RawRow {
   fecha?: string;
@@ -102,17 +103,23 @@ export class MovementImportService {
       }
 
       // Amount
-      const rawAmount = (row.monto || row.amount || '')
-        .toString()
-        .trim()
-        .replace(/\./g, '')
-        .replace(',', '.');
-      const amount = parseFloat(rawAmount);
+      // FR-H06 — shared Chilean parser: ambiguous input is a row error, never truncated.
+      const rawAmount = row.monto || row.amount || '';
+      const parsedAmount = parseChileanNumber(rawAmount);
+      if (parsedAmount.kind === 'invalid') {
+        errors.push({
+          row: rowNum,
+          field: 'monto',
+          message: `Monto ambiguo o inválido: "${parsedAmount.raw}". ${CHILEAN_NUMBER_HINT}`,
+        });
+        continue;
+      }
+      const amount = parsedAmount.kind === 'ok' ? parsedAmount.value : NaN;
       if (isNaN(amount) || amount <= 0) {
         errors.push({
           row: rowNum,
           field: 'monto',
-          message: `Invalid amount: "${row.monto || row.amount}"`,
+          message: `Invalid amount: "${rawAmount}"`,
         });
         continue;
       }
