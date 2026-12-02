@@ -7,6 +7,10 @@ import { apiClient } from '../../../lib/api';
 import { formatCLP, formatDate, formatRelativeDate } from '../../../lib/formatters';
 import { Toast } from '../../../components/shared/Toast';
 
+/* FR-H05 — the mock bank provider exists only in local development: the api rejects it
+   anywhere else (NODE_ENV, inlined by Next at build time — same convention as the api). */
+const MOCK_PROVIDER_AVAILABLE = process.env.NODE_ENV === 'development';
+
 interface Connection {
   id: string;
   provider: string;
@@ -155,7 +159,7 @@ export default function BancoPage() {
   }, []);
 
   const handleCreate = async () => {
-    if (!formAccountId) return;
+    if (!formAccountId || !MOCK_PROVIDER_AVAILABLE) return;
     setIsCreating(true);
     try {
       await apiClient.post('/api/banking/connections', {
@@ -244,46 +248,58 @@ export default function BancoPage() {
       {showForm && (
         <div className="bg-card border border-line rounded-xl p-6 mb-6 max-w-lg space-y-4">
           <h3 className="font-semibold text-fg">Conectar cuenta bancaria</h3>
-          <div>
-            <label className="block text-sm font-medium text-fg mb-1">Cuenta bancaria</label>
-            <select
-              value={formAccountId}
-              onChange={(e) => setFormAccountId(e.target.value)}
-              className="w-full border border-line rounded-lg px-3 py-2 text-sm"
-            >
-              <option value="">Seleccionar...</option>
-              {accounts.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
-            </select>
-          </div>
+          {MOCK_PROVIDER_AVAILABLE && (
+            <div>
+              <label className="block text-sm font-medium text-fg mb-1">Cuenta bancaria</label>
+              <select
+                value={formAccountId}
+                onChange={(e) => setFormAccountId(e.target.value)}
+                className="w-full border border-line rounded-lg px-3 py-2 text-sm"
+              >
+                <option value="">Seleccionar...</option>
+                {accounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
           <div>
             <label className="block text-sm font-medium text-fg mb-1">Proveedor</label>
-            <select className="w-full border border-line rounded-lg px-3 py-2 text-sm" disabled>
-              <option>Mock (Simulación)</option>
-            </select>
+            {MOCK_PROVIDER_AVAILABLE ? (
+              <select className="w-full border border-line rounded-lg px-3 py-2 text-sm" disabled>
+                <option>Mock (Simulación)</option>
+              </select>
+            ) : (
+              <p className="text-sm text-fg-secondary">
+                Aún no hay un proveedor bancario disponible para conectar.
+              </p>
+            )}
             <p className="text-xs text-fg-muted mt-1">Fintoc y Unnax disponibles próximamente</p>
           </div>
-          <div>
-            <label className="block text-sm font-medium text-fg mb-1">ID cuenta proveedor</label>
-            <input
-              type="text"
-              value={formProviderId}
-              onChange={(e) => setFormProviderId(e.target.value)}
-              className="w-full border border-line rounded-lg px-3 py-2 text-sm"
-              placeholder="MOCK-001"
-            />
-          </div>
+          {MOCK_PROVIDER_AVAILABLE && (
+            <div>
+              <label className="block text-sm font-medium text-fg mb-1">ID cuenta proveedor</label>
+              <input
+                type="text"
+                value={formProviderId}
+                onChange={(e) => setFormProviderId(e.target.value)}
+                className="w-full border border-line rounded-lg px-3 py-2 text-sm"
+                placeholder="MOCK-001"
+              />
+            </div>
+          )}
           <div className="flex gap-3">
-            <button
-              onClick={handleCreate}
-              disabled={isCreating || !formAccountId}
-              className="px-4 py-2 text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 transition"
-            >
-              {isCreating ? 'Conectando...' : 'Conectar'}
-            </button>
+            {MOCK_PROVIDER_AVAILABLE && (
+              <button
+                onClick={handleCreate}
+                disabled={isCreating || !formAccountId}
+                className="px-4 py-2 text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 transition"
+              >
+                {isCreating ? 'Conectando...' : 'Conectar'}
+              </button>
+            )}
             <button
               onClick={() => setShowForm(false)}
               className="px-4 py-2 text-sm border border-line text-fg rounded-lg hover:bg-subtle-hover transition"

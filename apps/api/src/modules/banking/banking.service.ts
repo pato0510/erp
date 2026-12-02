@@ -1,8 +1,12 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../common/prisma/prisma.service';
 import { BankProviderFactory } from './providers/provider.factory';
 import { CreateConnectionDto } from './dto/create-connection.dto';
+import {
+  isBankProviderUsable,
+  MOCK_BANK_PROVIDER_UNAVAILABLE,
+} from './providers/mock-availability';
 import { paginate } from '@erp/utils';
 
 @Injectable()
@@ -12,7 +16,16 @@ export class BankingService {
     private readonly providerFactory: BankProviderFactory,
   ) {}
 
+  /* FR-H05 — outside development a mock connection can be neither created nor synced
+     (manual endpoints, the 6-hourly cron and any job already in the queue). */
+  assertProviderUsable(provider: string) {
+    if (!isBankProviderUsable(provider)) {
+      throw new BadRequestException(MOCK_BANK_PROVIDER_UNAVAILABLE);
+    }
+  }
+
   async createConnection(companyId: string, dto: CreateConnectionDto) {
+    this.assertProviderUsable(dto.provider);
     const provider = this.providerFactory.getProvider(dto.provider);
     const isValid = await provider.validateConnection(null);
 
@@ -31,6 +44,7 @@ export class BankingService {
 
   async syncBalance(connectionId: string, companyId: string) {
     const conn = await this.getConnection(connectionId, companyId);
+    this.assertProviderUsable(conn.provider);
     const provider = this.providerFactory.getProvider(conn.provider);
 
     const syncRun = await this.prisma.bankSyncRun.create({
@@ -97,6 +111,7 @@ export class BankingService {
 
   async syncMovements(connectionId: string, companyId: string, from: Date, to: Date) {
     const conn = await this.getConnection(connectionId, companyId);
+    this.assertProviderUsable(conn.provider);
     const provider = this.providerFactory.getProvider(conn.provider);
 
     const syncRun = await this.prisma.bankSyncRun.create({

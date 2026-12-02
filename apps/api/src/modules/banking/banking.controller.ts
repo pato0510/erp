@@ -55,7 +55,8 @@ export class BankingController {
   @Post('connections/:id/sync-balance')
   @CheckPolicies((ability) => ability.can('update', MovementSubject))
   async syncBalance(@Param('id') id: string, @CurrentCompany() companyId: string) {
-    await this.bankingService.getConnection(id, companyId);
+    const conn = await this.bankingService.getConnection(id, companyId);
+    this.bankingService.assertProviderUsable(conn.provider); // FR-H05 — 400 before enqueueing
     const job = await this.syncQueue.add(
       'sync-balance',
       { connectionId: id, companyId },
@@ -71,7 +72,8 @@ export class BankingController {
     @CurrentCompany() companyId: string,
     @Body() body: { from?: string; to?: string },
   ) {
-    await this.bankingService.getConnection(id, companyId);
+    const conn = await this.bankingService.getConnection(id, companyId);
+    this.bankingService.assertProviderUsable(conn.provider); // FR-H05 — 400 before enqueueing
     const from = body.from || new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
     const to = body.to || new Date().toISOString();
     const job = await this.syncQueue.add(
