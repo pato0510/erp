@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../common/prisma/prisma.service';
 import { RlsService } from '../common/rls/rls.service';
+import { taxDocumentTotals } from '../tax/tax-document-totals';
 
 const WARN_BANK_PCT = 80;
 const BLOCK_BANK_PCT = 50;
@@ -144,8 +145,7 @@ export class ClosingService {
       movementsCount,
       balances,
       commitmentsGrouped,
-      taxEmitidos,
-      taxRecibidos,
+      taxTotals,
       recoSummary,
       topCategoriesGroup,
     ] = await Promise.all([
@@ -174,14 +174,7 @@ export class ClosingService {
         where: { companyId, fiscalPeriodId },
         _count: true,
       }),
-      this.prisma.taxDocument.aggregate({
-        where: { companyId, fiscalPeriodId, direction: 'EMITIDO' },
-        _sum: { totalAmount: true },
-      }),
-      this.prisma.taxDocument.aggregate({
-        where: { companyId, fiscalPeriodId, direction: 'RECIBIDO' },
-        _sum: { totalAmount: true },
-      }),
+      taxDocumentTotals(this.prisma, companyId, fiscalPeriodId),
       this.reconciliationSummary(companyId, period.startDate, period.endDate),
       this.prisma.movement.groupBy({
         by: ['categoryId'],
@@ -240,8 +233,8 @@ export class ClosingService {
           : 0,
     }));
 
-    const emitidosTotal = Number(taxEmitidos._sum.totalAmount || 0);
-    const recibidosTotal = Number(taxRecibidos._sum.totalAmount || 0);
+    const emitidosTotal = taxTotals.EMITIDO.total;
+    const recibidosTotal = taxTotals.RECIBIDO.total;
 
     let closedByUser: { firstName: string; lastName: string; email: string } | null = null;
     if (period.closedBy) {

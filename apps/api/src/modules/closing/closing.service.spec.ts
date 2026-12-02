@@ -6,6 +6,7 @@ import { PrismaService } from '../common/prisma/prisma.service';
 import { RlsService } from '../common/rls/rls.service';
 
 type PrismaMock = {
+  $queryRaw: jest.Mock;
   fiscalPeriod: { findFirst: jest.Mock; update: jest.Mock };
   movement: { count: jest.Mock; aggregate: jest.Mock; groupBy: jest.Mock };
   externalBankMovement: { count: jest.Mock };
@@ -44,6 +45,7 @@ describe('ClosingService', () => {
 
   beforeEach(async () => {
     prisma = {
+      $queryRaw: jest.fn().mockResolvedValue([]),
       fiscalPeriod: { findFirst: jest.fn(), update: jest.fn() },
       movement: { count: jest.fn(), aggregate: jest.fn(), groupBy: jest.fn() },
       externalBankMovement: { count: jest.fn() },
@@ -95,6 +97,27 @@ describe('ClosingService', () => {
     // 5. open_alerts → no CRITICAL
     prisma.alert.count.mockResolvedValue(0);
   }
+
+  it('FR-H07: closing uses net tax totals and signed movement totals', async () => {
+    mockAllChecklistOk();
+    prisma.company.findUnique.mockResolvedValue({ id: companyId });
+    prisma.accountBalance.findMany.mockResolvedValue([]);
+    prisma.commitment.groupBy.mockResolvedValue([]);
+    prisma.commitment.aggregate.mockResolvedValue({ _sum: { amount: 0 } });
+    prisma.movement.groupBy.mockResolvedValue([]);
+    prisma.movement.aggregate.mockImplementation(async ({ where }) => ({
+      _sum: { amount: where.type === 'INCOME' ? 1071 : 535.5 },
+    }));
+    prisma.$queryRaw.mockResolvedValue([
+      { direction: 'EMITIDO', count: 3, netTotal: 900, taxTotal: 171, total: 1071 },
+      { direction: 'RECIBIDO', count: 3, netTotal: 450, taxTotal: 85.5, total: 535.5 },
+    ]);
+    const summary = await service.getClosingSummary(companyId, periodId);
+    expect(summary.tax).toEqual({ emitidosTotal: 1071, recibidosTotal: 535.5, balance: 535.5 });
+    expect(summary.movements.balance).toBe(535.5);
+    expect(summary.cash.closing).toBe(535.5);
+    expect(prisma.$queryRaw.mock.calls[0][0].values).toEqual([companyId, periodId]);
+  });
 
   // ───────────────────────── getChecklist ─────────────────────────
 

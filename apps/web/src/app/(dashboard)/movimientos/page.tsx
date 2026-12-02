@@ -695,7 +695,6 @@ function MovementsTable({
                 <td
                   className={`amount px-4 py-3 text-right ${m.type === 'INCOME' ? 'text-green-600' : 'text-red-500'}`}
                 >
-                  {m.type === 'INCOME' ? '+' : '-'}
                   {formatCLP(Number(m.amount))}
                 </td>
                 <td className="px-4 py-3 text-center">

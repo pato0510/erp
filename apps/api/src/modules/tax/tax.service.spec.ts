@@ -139,7 +139,8 @@ function setup() {
     },
     movement: {
       create: jest.fn(async ({ data }) => {
-        const m = { ...data, id: `m-${movements.length}` };
+        // Persist a scalar in the double so rollback snapshots can clone Decimal inputs.
+        const m = { ...data, amount: String(data.amount), id: `m-${movements.length}` };
         movements.push(m);
         writes.push({ entity: 'movement', scope });
         return m;
@@ -245,6 +246,34 @@ describe('FIN-A SII source facts and categorization', () => {
     expect(documentWrite.scope).not.toBe(movementWrite.scope);
     expect(movementWrite.scope).toBe(linkWrite.scope);
   });
+
+  it.each([
+    [61, 'EMITIDO', 11900, -11900, 'INCOME'],
+    [61, 'RECIBIDO', 11900, -11900, 'EXPENSE'],
+    [61, 'EMITIDO', -11900, -11900, 'INCOME'],
+    [33, 'EMITIDO', 11900, 11900, 'INCOME'],
+    [33, 'RECIBIDO', 11900, 11900, 'EXPENSE'],
+    [56, 'EMITIDO', 11900, 11900, 'INCOME'],
+    [56, 'RECIBIDO', 11900, 11900, 'EXPENSE'],
+  ] as const)(
+    'FR-H07: SII %s %s amount %s creates %s on %s without changing the document',
+    async (code, direction, reported, expected, movementType) => {
+      fetchMock.mockResolvedValue({
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify([{ ...source, 'Tipo Doc': code, 'Monto total': reported }]),
+      } as Response);
+      const h = setup();
+      expect((await h.sync(direction)).errors).toEqual([]);
+      const data = h.tx.movement.create.mock.calls[0][0].data;
+      expect(Number(data.amount)).toBe(expected);
+      expect(data).toMatchObject({ type: movementType, source: 'TAX_SYNC', status: 'CONFIRMED' });
+      expect(h.tx.taxDocument.create.mock.calls[0][0].data.totalAmount).toBe(reported);
+      expect((await h.sync(direction)).movementsCreated).toBe(0);
+      expect(h.tx.movement.create).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it('uses the persisted counterpartys giro for GIRO rules, including on later documents', async () => {
     const h = setup();

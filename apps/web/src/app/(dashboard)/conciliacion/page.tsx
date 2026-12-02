@@ -730,7 +730,9 @@ function ManualMatchModal({
                     )}
                   </div>
                   <div className="text-sm font-semibold text-inherit flex-shrink-0 ml-3">
-                    {formatCLP(Math.abs(Number(c.amount)))}
+                    {formatCLP(
+                      targetKind === 'MOVEMENT' ? Number(c.amount) : Math.abs(Number(c.amount)),
+                    )}
                   </div>
                 </button>
               ))

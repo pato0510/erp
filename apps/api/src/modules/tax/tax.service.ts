@@ -18,6 +18,7 @@ import { CategoryRulesService } from '../catalogs/category-rules.service';
 import { cleanRut, paginate } from '@erp/utils';
 import { CounterpartyFactSource } from '../common/counterparty-facts';
 import { readCounterpartyGiro } from './counterparty-giro';
+import { taxDocumentTotals } from './tax-document-totals';
 import {
   SALES_INCOME_CATEGORY_NAME,
   UNCATEGORIZED_CATEGORY_NAME,
@@ -363,48 +364,25 @@ export class TaxService {
     if (effectivePeriodId) baseWhere.fiscalPeriodId = effectivePeriodId;
 
     try {
-      const [emitidosAgg, recibidosAgg, pendingCount, lastEmitidoSync, lastRecibidoSync] =
-        await Promise.all([
-          this.prisma.taxDocument.aggregate({
-            where: { ...baseWhere, direction: 'EMITIDO' },
-            _count: true,
-            _sum: { netAmount: true, taxAmount: true, totalAmount: true },
-          }),
-          this.prisma.taxDocument.aggregate({
-            where: { ...baseWhere, direction: 'RECIBIDO' },
-            _count: true,
-            _sum: { netAmount: true, taxAmount: true, totalAmount: true },
-          }),
-          this.prisma.taxDocument.count({ where: { ...baseWhere, isReconciled: false } }),
-          this.prisma.taxSyncRun.findFirst({
-            where: { companyId, direction: 'EMITIDO', status: 'SUCCESS' },
-            orderBy: { completedAt: 'desc' },
-            select: { completedAt: true },
-          }),
-          this.prisma.taxSyncRun.findFirst({
-            where: { companyId, direction: 'RECIBIDO', status: 'SUCCESS' },
-            orderBy: { completedAt: 'desc' },
-            select: { completedAt: true },
-          }),
-        ]);
-
-      const emitidosTotal = Number(emitidosAgg._sum.totalAmount ?? 0);
-      const recibidosTotal = Number(recibidosAgg._sum.totalAmount ?? 0);
+      const [totals, pendingCount, lastEmitidoSync, lastRecibidoSync] = await Promise.all([
+        taxDocumentTotals(this.prisma, companyId, effectivePeriodId),
+        this.prisma.taxDocument.count({ where: { ...baseWhere, isReconciled: false } }),
+        this.prisma.taxSyncRun.findFirst({
+          where: { companyId, direction: 'EMITIDO', status: 'SUCCESS' },
+          orderBy: { completedAt: 'desc' },
+          select: { completedAt: true },
+        }),
+        this.prisma.taxSyncRun.findFirst({
+          where: { companyId, direction: 'RECIBIDO', status: 'SUCCESS' },
+          orderBy: { completedAt: 'desc' },
+          select: { completedAt: true },
+        }),
+      ]);
 
       return {
-        emitidos: {
-          count: emitidosAgg._count ?? 0,
-          netTotal: Number(emitidosAgg._sum.netAmount ?? 0),
-          taxTotal: Number(emitidosAgg._sum.taxAmount ?? 0),
-          total: emitidosTotal,
-        },
-        recibidos: {
-          count: recibidosAgg._count ?? 0,
-          netTotal: Number(recibidosAgg._sum.netAmount ?? 0),
-          taxTotal: Number(recibidosAgg._sum.taxAmount ?? 0),
-          total: recibidosTotal,
-        },
-        balance: emitidosTotal - recibidosTotal,
+        emitidos: totals.EMITIDO,
+        recibidos: totals.RECIBIDO,
+        balance: totals.EMITIDO.total - totals.RECIBIDO.total,
         pendingReconciliation: pendingCount,
         lastSync: {
           emitidos: lastEmitidoSync?.completedAt ?? null,
@@ -756,7 +734,11 @@ export class TaxService {
         type: isIncome ? MovementType.INCOME : MovementType.EXPENSE,
         status: MovementStatus.CONFIRMED,
         source: MovementSource.TAX_SYNC,
-        amount: taxDoc.totalAmount,
+        // FR-H07: keep the document direction/category; a credit note reduces that total.
+        amount:
+          taxDoc.type === DocumentType.NOTA_CREDITO
+            ? new Prisma.Decimal(taxDoc.totalAmount).abs().negated()
+            : new Prisma.Decimal(taxDoc.totalAmount).abs(),
         date: taxDoc.issueDate,
         description,
         reference: taxDoc.externalId ?? undefined,

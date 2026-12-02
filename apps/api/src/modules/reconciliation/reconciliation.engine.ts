@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import {
   DocumentDirection,
+  DocumentType,
   ExternalBankMovement,
   Movement,
   Prisma,
@@ -14,6 +15,11 @@ const EXACT_BANK_TAX_DAYS = 5;
 const EXACT_TAX_MOVEMENT_DAYS = 5;
 const FUZZY_DAYS = 10;
 const FUZZY_MAX_DIFF_PCT = 0.05;
+
+// FR-H07: notes are manual-only until FR-004 P1 replaces 1:1 matching with partial
+// reconciliation. Do not reinterpret signs/directions in the legacy matching rules.
+const AUTOMATIC_EXCLUDED_TYPES: DocumentType[] = ['NOTA_CREDITO', 'NOTA_DEBITO'];
+const automaticTaxDocument = (doc: TaxDocument) => !AUTOMATIC_EXCLUDED_TYPES.includes(doc.type);
 
 type MatchType = 'exact_amount' | 'amount_with_tax' | 'fuzzy_date_amount' | 'manual';
 
@@ -71,7 +77,7 @@ export class ReconciliationEngine {
 
     // Load candidates up front — matching is O(n*m) but datasets are small
     // per period and this keeps the algorithm readable.
-    const [bankMovements, movements, taxDocs] = await Promise.all([
+    const [bankMovements, candidateMovements, candidateTaxDocs, noteLinks] = await Promise.all([
       this.prisma.externalBankMovement.findMany({
         where: { companyId, isReconciled: false },
       }),
@@ -89,7 +95,19 @@ export class ReconciliationEngine {
           ...(fiscalPeriodId ? { fiscalPeriodId } : {}),
         },
       }),
+      // Include already-linked/reconciled notes and other fiscal periods: SII marks
+      // documents reconciled on creation, and movement/document periods may differ.
+      this.prisma.taxDocument.findMany({
+        where: { companyId, type: { in: AUTOMATIC_EXCLUDED_TYPES }, movementId: { not: null } },
+        select: { movementId: true },
+      }),
     ]);
+
+    const noteMovementIds = new Set(noteLinks.map((doc) => doc.movementId));
+    const movements = candidateMovements.filter(
+      (mov) => Number(mov.amount) >= 0 && !noteMovementIds.has(mov.id),
+    );
+    const taxDocs = candidateTaxDocs.filter(automaticTaxDocument);
 
     const usedMovementIds = new Set<string>();
     const usedTaxDocIds = new Set<string>();
@@ -168,7 +186,7 @@ export class ReconciliationEngine {
 
   async runHeuristicMatching(companyId: string, fiscalPeriodId?: string): Promise<number> {
     // Reload — some items just got reconciled by exact pass.
-    const [bankMovements, taxDocs] = await Promise.all([
+    const [bankMovements, candidateTaxDocs] = await Promise.all([
       this.prisma.externalBankMovement.findMany({
         where: { companyId, isReconciled: false },
       }),
@@ -180,6 +198,7 @@ export class ReconciliationEngine {
         },
       }),
     ]);
+    const taxDocs = candidateTaxDocs.filter(automaticTaxDocument);
 
     // Avoid creating duplicate SUGGESTED pairs across re-runs.
     const existingSuggestedPairs = await this.prisma.reconciliationMatch.findMany({

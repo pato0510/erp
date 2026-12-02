@@ -437,11 +437,14 @@ export default function DashboardPage() {
           total: Number(c.total),
         }));
 
-  const pieData = expenseCategorySource.map((c, i) => ({
-    name: c.categoryName,
-    value: c.total,
-    color: PIE_COLORS[i % PIE_COLORS.length],
-  }));
+  // FR-H07: a donut represents positive shares; corrections remain in financial totals.
+  const pieData = expenseCategorySource
+    .filter((c) => c.total > 0)
+    .map((c, i) => ({
+      name: c.categoryName,
+      value: c.total,
+      color: PIE_COLORS[i % PIE_COLORS.length],
+    }));
 
   const pieTitle =
     viewMode === 'year'
@@ -929,6 +932,7 @@ export default function DashboardPage() {
                 <h3 className="text-sm font-semibold text-[var(--text-primary)] mb-4">
                   {pieTitle}
                 </h3>
+                <p className="text-xs text-fg-secondary mb-2">Solo categorías con neto positivo.</p>
                 {pieData.length > 0 ? (
                   <ResponsiveContainer width="100%" height={180}>
                     <PieChart>
@@ -964,7 +968,7 @@ export default function DashboardPage() {
                   </ResponsiveContainer>
                 ) : (
                   <p className="text-[var(--text-muted)] text-sm text-center py-8">
-                    Sin datos de gastos
+                    Sin categorías con neto positivo
                   </p>
                 )}
                 <div className="flex flex-wrap gap-2 mt-2">
@@ -1012,10 +1016,10 @@ export default function DashboardPage() {
                     },
                   ].map((item) => {
                     const maxVal = Math.max(
-                      Number(data.cash.openingBalance),
-                      Number(data.movements.totalIncome),
-                      Number(data.movements.totalExpense),
-                      Number(data.cash.freeCash),
+                      Math.abs(Number(data.cash.openingBalance)),
+                      Math.abs(Number(data.movements.totalIncome)),
+                      Math.abs(Number(data.movements.totalExpense)),
+                      Math.abs(Number(data.cash.freeCash)),
                       1,
                     );
                     const pct = Math.round((Math.abs(item.value) / maxVal) * 100);
@@ -1142,7 +1146,6 @@ export default function DashboardPage() {
                         <span
                           className={`amount text-sm ${m.type === 'INCOME' ? 'text-green-600' : 'text-red-500'}`}
                         >
-                          {m.type === 'INCOME' ? '+' : '-'}
                           {formatCLP(m.amount)}
                         </span>
                       </Link>
