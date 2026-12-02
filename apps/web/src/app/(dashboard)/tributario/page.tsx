@@ -17,7 +17,8 @@ import {
 import { useFiscalPeriods, useFiscalPeriodSelection } from '../../../hooks/useFiscalPeriods';
 import { FiscalPeriodNotice } from '../../../components/shared/PeriodSelector';
 import { apiClient } from '../../../lib/api';
-import { formatCLP, formatDate, formatRelativeDate } from '../../../lib/formatters';
+import { formatCLP, formatDate, formatRelativeDate, formatRUT } from '../../../lib/formatters';
+import { useAuth } from '../../../hooks/useAuth';
 import { Toast } from '../../../components/shared/Toast';
 import { TaxDocumentTypeBadge } from '../../../components/tax/TaxDocumentTypeBadge';
 
@@ -35,8 +36,6 @@ const MONTH_SHORT = [
   'Nov',
   'Dic',
 ];
-const SII_COMPANY_NAME = 'AGS SOLUTIONS SPA';
-const SII_COMPANY_RUT = '77.004.647-5';
 
 type Direction = 'EMITIDO' | 'RECIBIDO';
 type Tab = 'EMITIDO' | 'RECIBIDO' | 'ALL';
@@ -148,6 +147,11 @@ function SummaryCard({
 }
 
 export default function TributarioPage() {
+  // FR-H03 — the selected company's own name and RUT (from /auth/me), never a hardcoded one.
+  const { companies } = useAuth();
+  const selectedCompanyId = apiClient.getCompanyId();
+  const currentCompany =
+    companies.find((company) => company.companyId === selectedCompanyId) ?? null;
   const fiscalPeriods = useFiscalPeriods();
   const { periodId, setPeriodId } = useFiscalPeriodSelection(fiscalPeriods);
   const selectedPeriod = fiscalPeriods.periods.find((period) => period.id === periodId);
@@ -376,6 +380,14 @@ export default function TributarioPage() {
     return formatRelativeDate(latest.toISOString());
   })();
 
+  const siiStatusText = !periodId
+    ? null
+    : isSummaryLoading
+      ? 'Consultando la última sincronización…'
+      : lastSyncLabel
+        ? `Última sincronización exitosa: ${lastSyncLabel}`
+        : 'Sin sincronizaciones exitosas registradas';
+
   return (
     <div>
       {toast && <Toast message={toast.message} type={toast.type} onClose={() => setToast(null)} />}
@@ -455,20 +467,20 @@ export default function TributarioPage() {
       <FiscalPeriodNotice catalog={fiscalPeriods} />
 
       {/* SECTION 0 — SII Connection (BaseAPI) */}
+      {/* FR-H03 — no fixed «Activo»: the card states the last successful sync on record
+          (tax_sync_runs via /api/tax/summary); «Probar conexión» is the live check. */}
       <div className="bg-card rounded-xl border border-line p-5 mb-6 flex flex-col sm:flex-row sm:items-center gap-3">
-        <div className="p-2.5 rounded-lg bg-green-50">
-          <ShieldCheck size={20} className="text-green-600" />
+        <div className="p-2.5 rounded-lg bg-subtle">
+          <ShieldCheck size={20} className="text-fg-secondary" />
         </div>
         <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2 flex-wrap">
-            <p className="text-sm font-semibold text-fg">Conectado al SII vía BaseAPI</p>
-            <span className="label text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full border bg-green-50 text-green-700 border-green-200">
-              Activo
-            </span>
-          </div>
-          <p className="text-xs text-fg-secondary mt-0.5">
-            {SII_COMPANY_NAME} · RUT {SII_COMPANY_RUT}
-          </p>
+          <p className="text-sm font-semibold text-fg">Integración con el SII vía BaseAPI</p>
+          {currentCompany && (
+            <p className="text-xs text-fg-secondary mt-0.5">
+              {currentCompany.companyName} · RUT {formatRUT(currentCompany.taxId)}
+            </p>
+          )}
+          {siiStatusText && <p className="text-xs text-fg-muted mt-0.5">{siiStatusText}</p>}
         </div>
         <button
           onClick={handleTestConnection}
@@ -538,7 +550,7 @@ export default function TributarioPage() {
       {/* SECTION 2 — Sync controls */}
       <div className="bg-card rounded-xl border border-line p-5 mb-6 flex flex-col sm:flex-row sm:items-center gap-3">
         <div className="flex-1">
-          <p className="text-sm font-medium text-fg">Sincronización con SII (mock)</p>
+          <p className="text-sm font-medium text-fg">Sincronización con SII</p>
           <p className="text-xs text-fg-muted mt-0.5">
             {lastSyncLabel
               ? `Última sincronización: ${lastSyncLabel}`
